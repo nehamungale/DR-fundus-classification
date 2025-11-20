@@ -209,6 +209,7 @@ __marimo__/
 
 # Data
 data/raw/
+data/processed/
 *.h5
 *.pt
 
