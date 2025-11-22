@@ -1,6 +1,8 @@
 import cv2
 import numpy as np
 import os
+import torch
+from torch.utils.data import Dataset
 
 img_size = 224  # target size for all images
 
@@ -80,3 +82,31 @@ def stack_channels(original, clahe_img, lap_img):
     clahe_gray = cv2.cvtColor(clahe_img, cv2.COLOR_RGB2GRAY)[:, :, np.newaxis]
     stacked = np.concatenate([original, clahe_gray, lap_img], axis=2)
     return stacked  # H x W x 5
+class MultiChannelDataset(Dataset):
+    """
+    Dataset for multi-channel fundus images stored as .npy
+    """
+    def __init__(self, df, img_dir, transform=None):
+        self.df = df
+        self.img_dir = img_dir
+        self.transform = transform
+
+    def __len__(self):
+        return len(self.df)
+
+    def __getitem__(self, idx):
+        row = self.df.iloc[idx]
+        img_id = row["id_code"]
+        label = torch.tensor(row["label"], dtype=torch.long)
+
+        # Load multi-channel array: shape (H,W,5)
+        img_path = os.path.join(self.img_dir, f"{img_id}.npy")
+        img = np.load(img_path).astype(np.float32) / 255.0
+
+        # Convert to CHW tensor
+        img = torch.tensor(img).permute(2, 0, 1)  # 5×H×W
+
+        if self.transform:
+            img = self.transform(img)
+
+        return img, label
