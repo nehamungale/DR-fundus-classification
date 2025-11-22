@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import torchvision.models as models
 
 class ChannelAttention(nn.Module):
     def __init__(self, in_channels, reduction=8):
@@ -58,3 +59,51 @@ class CDFAMModel(nn.Module):
         x = self.conv3(x)
         x = x.view(x.size(0), -1)
         return self.fc(x)
+
+class WeightedDRClassifier(nn.Module):
+    def __init__(self, num_classes=5):
+        super(WeightedDRClassifier, self).__init__()
+        
+        # Conv1 block
+        self.conv1 = nn.Sequential(
+            nn.Conv2d(3, 64, kernel_size=3, stride=1, padding=1),
+            nn.ReLU(),
+            nn.Conv2d(64, 64, kernel_size=3, stride=1, padding=1),
+            nn.ReLU()
+        )
+        
+        # Conv2 block
+        self.conv2 = nn.Sequential(
+            nn.Conv2d(64, 128, kernel_size=3, stride=1, padding=1),
+            nn.ReLU(),
+            nn.Conv2d(128, 128, kernel_size=3, stride=1, padding=1),
+            nn.ReLU()
+        )
+        
+        # Conv3 block
+        self.conv3 = nn.Sequential(
+            nn.Conv2d(128, 256, kernel_size=3, stride=1, padding=1),
+            nn.ReLU(),
+            nn.Conv2d(256, 256, kernel_size=3, stride=1, padding=1),
+            nn.ReLU()
+        )
+        
+        # Attention module
+        self.att = nn.Sequential(
+            nn.Linear(256*28*28, 512),
+            nn.ReLU(),
+            nn.Linear(512, 256)
+        )
+        
+        # Classifier
+        self.fc = nn.Linear(256, num_classes)
+        
+    def forward(self, x):
+        x = self.conv1(x)
+        x = self.conv2(x)
+        x = self.conv3(x)
+        b, c, h, w = x.size()
+        x_flat = x.view(b, -1)
+        att_out = self.att(x_flat)
+        logits = self.fc(att_out)
+        return logits
