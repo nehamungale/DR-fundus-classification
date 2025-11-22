@@ -54,3 +54,29 @@ def preprocess_sample(image_path):
     quality = {"blur": blur, "brightness": brightness}
 
     return image_resized, quality
+
+def apply_clahe(image):
+    """Apply CLAHE to an RGB image and return RGB image."""
+    lab = cv2.cvtColor(image, cv2.COLOR_RGB2LAB)
+    l, a, b = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    cl = clahe.apply(l)
+    lab_merge = cv2.merge((cl, a, b))
+    return cv2.cvtColor(lab_merge, cv2.COLOR_LAB2RGB)
+
+def laplacian_edge(image):
+    """Compute Laplacian edge map for an RGB image and return single channel."""
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    lap = cv2.Laplacian(gray, cv2.CV_64F)
+    lap_norm = cv2.normalize(lap, None, 0, 255, cv2.NORM_MINMAX)
+    return lap_norm.astype(np.uint8)
+
+def stack_channels(original, clahe_img, lap_img):
+    """
+    Stack original RGB + CLAHE + Laplacian into a multi-channel array
+    Returns shape (H, W, 5)
+    """
+    lap_img = lap_img[:, :, np.newaxis]  # add channel dim
+    clahe_gray = cv2.cvtColor(clahe_img, cv2.COLOR_RGB2GRAY)[:, :, np.newaxis]
+    stacked = np.concatenate([original, clahe_gray, lap_img], axis=2)
+    return stacked  # H x W x 5
