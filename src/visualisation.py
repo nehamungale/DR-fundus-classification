@@ -176,3 +176,56 @@ class AttentionRollout:
         # Normalize to [0,1] for visualization
         rollout_map = (rollout_map - rollout_map.min()) / (rollout_map.max() - rollout_map.min() + 1e-8)
         return rollout_map.cpu().numpy()
+
+def channel_importance_map(model, input_tensor, target_class=None, device='cpu'):
+    """
+    Computes channel importance for a single input tensor.
+    
+    Args:
+        model: trained PyTorch model
+        input_tensor: torch.Tensor of shape (C, H, W)
+        target_class: int, optional, if None use predicted class
+        device: str, 'cpu' or 'cuda'
+        
+    Returns:
+        importance: numpy array of shape (C,) with importance per channel
+    """
+    model.eval()
+    x = input_tensor.unsqueeze(0).to(device)  # (1, C, H, W)
+    x.requires_grad = True
+
+    # Forward pass
+    logits = model(x)
+    if target_class is None:
+        target_class = logits.argmax(dim=1).item()
+
+    # Zero gradients
+    model.zero_grad()
+
+    # Backward pass
+    loss = logits[0, target_class]
+    loss.backward()
+
+    # Gradients w.r.t input channels
+    grads = x.grad[0]  # (C, H, W)
+
+    # Aggregate gradients per channel (mean absolute value)
+    importance = grads.abs().mean(dim=(1, 2)).cpu().numpy()
+
+    # Normalize to sum=1
+    importance /= importance.sum() + 1e-8
+
+    return importance
+
+def plot_channel_importance(importance, channel_names=None):
+    """
+    Simple bar plot for channel importance.
+    """
+    C = len(importance)
+    if channel_names is None:
+        channel_names = [f'Ch {i}' for i in range(C)]
+    plt.figure(figsize=(6,4))
+    plt.bar(channel_names, importance)
+    plt.ylabel("Normalized Importance")
+    plt.title("Channel Importance")
+    plt.show()
