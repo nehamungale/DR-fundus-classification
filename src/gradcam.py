@@ -29,26 +29,31 @@ class GradCAM:
     # ---------------------------------------------------------
 
     def generate_heatmap(self, input_tensor, class_index=None):
-        """
-        input_tensor: (1, C, H, W)
-        class_index: optional target class
-        """
         self.model.zero_grad()
 
-        output = self.model(input_tensor)         # forward
+        output = self.model(input_tensor)         # forward (Output size is 4)
 
         if class_index is None:
-            class_index = output.argmax(dim=1).item()
+            # FIX: Always target the final logit (index 3) P(y >= 4) for DORN visualization 
+            # when no class is explicitly requested, as this is the most informative.
+            target_index = output.shape[1] - 1 
+        else:
+            # Re-implementing the mapping for when a specific class (0-4) is passed
+            max_dorn_index = output.shape[1] - 1 
+            target_index = max(0, min(class_index - 1, max_dorn_index))
 
-        target = output[:, class_index]
-        target.backward()                         # backprop
 
+        target = output[:, target_index]
+        target.backward(retain_graph=True) # Ensure retain_graph=True is still here!
+        
         # Compute Grad-CAM
         grads = self.gradients                    # (1, 512, h, w)
         acts = self.activations                   # (1, 512, h, w)
 
+        # Global Average Pooling of Gradients
         weights = grads.mean(dim=(2, 3), keepdim=True)  # (1, 512, 1, 1)
 
+        # Weighted combination of Feature Maps
         cam = (weights * acts).sum(dim=1)         # (1, h, w)
         cam = F.relu(cam)
 

@@ -36,54 +36,72 @@ class CDFAMModel(nn.Module):
         # 2. Adapt the first layer for 5 input channels (RGB + CLAHE + Laplacian)
         original_conv1 = resnet.conv1
         new_conv1 = nn.Conv2d(in_channels, original_conv1.out_channels, 
-                              kernel_size=original_conv1.kernel_size, stride=original_conv1.stride, 
-                              padding=original_conv1.padding, bias=original_conv1.bias)
+                            kernel_size=original_conv1.kernel_size, stride=original_conv1.stride, 
+                            padding=original_conv1.padding, bias=original_conv1.bias)
         
-        # Initialize new_conv1 weights by averaging the 3 original RGB channels
+        # Initialize new_conv1 weights
         with torch.no_grad():
             mean_weights = original_conv1.weight.data.mean(dim=1, keepdim=True)
             new_conv1.weight.data = mean_weights.repeat(1, in_channels, 1, 1)
 
-        # 3. Define the Frozen Feature Extractor (ResNet up to layer 2)
-        self.features_frozen = nn.Sequential(
+        # 3. Define the Head (Feature Extractor up to layer 2)
+        # This module produces the 128-channel feature map, which is the Teacher's Saliency Target.
+        self.head = nn.Sequential(
             new_conv1,
             resnet.bn1,
             resnet.relu,
             resnet.maxpool,
-            resnet.layer1, # Output 64 channels
-            resnet.layer2, # Output 128 channels
+            resnet.layer1,  # Output 64 channels
+            resnet.layer2,  # Output 128 channels (Distillation Feature)
         )
 
-        # 4. Freeze all parameters in the feature extractor
-        for param in self.features_frozen.parameters():
+        # 4. Freeze all parameters in the head
+        for param in self.head.parameters():
             param.requires_grad = False
             
-        # 5. Custom Trainable Blocks (CDFAM logic starts here)
-        # Input channel count is 128 (from ResNet layer2)
-        self.att = ChannelAttention(128) # Trainable CDFAM Attention
+        # 5. Define the Tail (CDFAM Attention and DORN Classifier)
+        # This module contains the trainable components of the original model.
+        self.att = ChannelAttention(128) # Trainable CDFAM Attention (kept separate for clarity)
 
-        # Custom Conv 3: ResNet layers 3 and 4 (Trainable)
-        self.conv3 = nn.Sequential(
+        self.tail = nn.Sequential(
+            # The attention is applied first
+            self.att,
+            
+            # Custom Conv 3: ResNet layers 3 and 4 (Trainable)
             resnet.layer3, # Output 256 channels
             resnet.layer4, # Output 512 channels
-            nn.AdaptiveAvgPool2d((1,1))
+            nn.AdaptiveAvgPool2d((1,1)),
+            nn.Flatten(),
+            
+            # Final fully connected DORN layer (Output: K-1 = 4)
+            nn.Linear(512, num_classes - 1)
         )
         
-        # Final fully connected layer (DORN Output: K-1 = 4)
-        self.fc = nn.Linear(512, num_classes - 1) 
+        # Assign the final classification layer for clarity (if needed elsewhere)
+        self.fc = self.tail[-1]
 
-    def forward(self, x):
-        # 1. Frozen Feature Extraction
-        x = self.features_frozen(x)
-        
-        # 2. Custom Attention and Classification
-        x = self.att(x)
-        x = self.conv3(x)
-        x = x.view(x.size(0), -1)
-        
-        # 3. DORN Output (Sigmoid for cumulative probabilities)
-        return torch.sigmoid(self.fc(x))
 
+    def forward(self, x, return_features=False):
+        
+        features = self.head(x)
+        
+        # If true, return the features for the Saliency Distillation Loss
+        if return_features:
+            return features
+            
+        # Standard CDFAM forward pass: run features through the DORN tail
+        x = self.tail(features)
+        
+        # DORN final sigmoid output
+        return torch.sigmoid(x)
+    
+    def set_requires_grad(self, requires_grad):
+        """
+        Utility to set requires_grad recursively for ALL model parameters.
+        Used to temporarily unfreeze the graph for activation mapping.
+        """
+        for param in self.parameters():
+            param.requires_grad = requires_grad
 
 # --- Original Class (Retained for backwards compatibility if needed, but not used now) ---
 class WeightedDRClassifier(nn.Module):
