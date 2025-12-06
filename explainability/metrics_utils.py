@@ -7,17 +7,21 @@ def calculate_saliency_iou(map1, map2, threshold=0.8):
     after binarizing them using a high threshold.
     
     IoU = Area of Overlap / Area of Union
+    
+    Args:
+        map1 (np.ndarray): Saliency map 1 (e.g., CDFAM map). Assumed to be [0, 1] normalized.
+        map2 (np.ndarray): Saliency map 2 (e.g., IG map). Assumed to be [0, 1] normalized.
+        threshold (float): Value to binarize the maps (e.g., 0.8 to focus on top 20%).
     """
     
-    # Ensure maps are the same size (CRITICAL: assuming map1 is the smaller one 
-    # if it came from the CDFAM model's raw features)
+    # Ensure maps are the same size
     if map1.shape != map2.shape:
         # Resize map1 (usually the low-res CDFAM map) to match map2 (high-res IG map)
         h, w = map2.shape
         map1 = cv2.resize(map1, (w, h), interpolation=cv2.INTER_LINEAR)
-        # Re-normalize after resizing
-        map1 = np.maximum(map1, 0)
-        map1 = map1 / (map1.max() + 1e-8)
+        
+        # CRITICAL FIX: The map is already normalized in saliency_utils.py.
+        # DO NOT re-normalize here, as it distorts the thresholding.
 
 
     # Binarize the maps: create masks where saliency is above the threshold
@@ -30,8 +34,7 @@ def calculate_saliency_iou(map1, map2, threshold=0.8):
     union = np.logical_or(mask1, mask2).sum()
     
     if union == 0:
-        # If neither map has a high saliency area, return 0 or 1, depending on context.
-        # Returning 0 indicates no strong agreement found.
+        # If neither map has a high saliency area, return 0.0
         return 0.0
 
     iou = intersection / union
@@ -39,10 +42,9 @@ def calculate_saliency_iou(map1, map2, threshold=0.8):
 
 def calculate_normalized_jaccard(map1, map2):
     """
-    Calculates the Normalized Jaccard Index (or soft correlation)
+    Calculates the Normalized Jaccard Index (NJI) or soft correlation
     using the continuous values of the maps (no binarization).
     
-    This measures the continuous agreement of high activation regions.
     NJI = (Sum of min(map1, map2)) / (Sum of max(map1, map2))
     """
     
@@ -50,8 +52,9 @@ def calculate_normalized_jaccard(map1, map2):
     if map1.shape != map2.shape:
         h, w = map2.shape
         map1 = cv2.resize(map1, (w, h), interpolation=cv2.INTER_LINEAR)
-        map1 = np.maximum(map1, 0)
-        map1 = map1 / (map1.max() + 1e-8)
+        
+        # CRITICAL FIX: The map is already normalized in saliency_utils.py.
+        # DO NOT re-normalize here, as it's not required for soft comparison.
 
     # Use element-wise min and max
     min_maps = np.minimum(map1, map2)
