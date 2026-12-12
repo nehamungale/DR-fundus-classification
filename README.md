@@ -1,92 +1,75 @@
-# Multi-Channel Attention Fusion for Robust Diabetic Retinopathy Classification
+# Diabetic retinopathy grading with an ordinal head and explanation maps
 
-This repository contains the full implementation of a novel **multi-channel fusion architecture** for Diabetic Retinopathy (DR) classification, inspired by cross-domain research in **driverless cars**, **medical imaging**, and **multimodal deep learning**. 
-The project explores **robust feature merging, out-of-distribution resilience, explainability, and noise-handling**, with a focus on real-world deployment reliability.
+Grades retinal fundus photographs on the 0–4 diabetic retinopathy (DR) scale
+(APTOS 2019, 3,662 images). The model treats the grades as ordered, so a
+mistake by one grade costs less than a mistake by four, and each prediction
+can be shown with a map of the image regions that drove it.
 
----
+Built as UCL MSc coursework (COMP0172, December 2025).
 
-## Project Goals
+## Result
 
-- Develop a **multi-channel DR classifier** combining:
-  - standard fundus images  
-  - enhanced contrast images  
-  - vessel-segmented representations  
-  - texture-focused channel (CLAHE / Laplacian / frequency-domain filters)
+Stratified 80/20 split (`random_state=42`), 733 validation images, model
+`models/cdfam_resnet_dorn_stable.pth`, evaluated in
+[`notebooks/eval_dorn.ipynb`](notebooks/eval_dorn.ipynb):
 
-- Build a **Cross-Domain Fusion Attention Module (CDFAM)** inspired by:
-  - multimodal fusion in autonomous driving  
-  - spatial–temporal reliability modeling  
-  - uncertainty-informed gating mechanisms  
+| Evaluation | Quadratic weighted kappa | Accuracy |
+|---|---|---|
+| Single pass | 0.856 | 79.7% |
+| Test-time augmentation (4 flips, averaged) | **0.861** | 79.8% |
 
-- Ensure **robustness** to:
-  - poor lighting  
-  - blur  
-  - noise  
-  - image acquisition variability across devices  
+Per-class recall with test-time augmentation: No DR 0.98, Mild 0.41,
+Moderate 0.81, Severe 0.51, Proliferative 0.37. The rare severe grades are
+where the model is weakest.
 
-- Provide **transparent explainability** using:
-  - Grad-CAM++
-  - Channel-wise relevance maps
-  - Attention rollout visualizations
+## Model
 
-- Scaffold a **reproducible research pipeline** executable through both:
-  - Jupyter Notebooks  
-  - VS Code Python environment  
+- **Input: 5 channels.** RGB, plus a CLAHE contrast-enhanced channel and a
+  Laplacian edge channel (`src/preprocessing.py`).
+- **Backbone:** ImageNet ResNet-18 with its first convolution widened to 5
+  channels; layers up to `layer2` frozen (`src/models.py`, `CDFAMModel`).
+- **Channel attention:** a squeeze-and-excitation block on the 128-channel
+  feature map before `layer3`.
+- **Ordinal head:** a DORN-style output of 4 cumulative probabilities
+  (P(grade > k)), decoded to a grade by `src/losses.py::dorn_to_class`.
 
----
+## Explanations
 
-## Repository Structure
+- Grad-CAM and Grad-CAM++ on the main model (`src/gradcam.py`,
+  `src/visualisation.py`).
+- A second 5-channel ResNet-18 with a standard classification head
+  (`src/explainer_resnet.py`), trained with an extra loss that pulls its
+  intermediate features towards the main model's, so that Integrated
+  Gradients (Captum) can be run on it (`explainability/`). Best validation
+  accuracy 82.8%.
+- `explainability/main_interpret.ipynb` compares the two maps for one image
+  and reports their agreement (IoU 0.12 at a 0.8 threshold, normalised
+  Jaccard 0.24). One image is an illustration, not a measurement.
 
+## Limitations
 
----
+- One split, one run; no confidence intervals.
+- The split is by image, not by patient (APTOS does not publish patient IDs),
+  and the same validation set was used to pick checkpoints, so the scores
+  are likely somewhat optimistic.
+- No external validation on another camera or dataset.
+- No uncertainty estimate or referral rule is implemented yet.
 
-## Model Overview
+## Layout
 
-### Multi-Channel Input Design
-Each image is transformed into **three complementary channels**:
+    src/            preprocessing, models, losses, metrics, Grad-CAM
+    notebooks/      preprocessing, training, evaluation, explanation analysis
+    explainability/ cross-model saliency comparison
+    models/         trained main-model checkpoints
+    weights/        trained explainer checkpoints
+    data/           download instructions (data not included)
 
-| Channel | Purpose |
-|--------|---------|
-| Raw fundus image | Global structural features |
-| Vessel map | Vascular topology, tortuosity, microaneurysms |
-| Texture-enhanced image | Exudates, haemorrhages, fine-grained lesions |
+## Setup
 
-### Cross-Domain Fusion Attention Module (CDFAM)
+    git clone https://github.com/nehamungale/DR-fundus-classification.git
+    cd DR-fundus-classification
+    pip install -r requirements.txt   # explainability notebooks also need captum
 
-Key innovations inspired by **driverless cars** research:
-- **Reliability gating** similar to LiDAR–camera fusion  
-- **Spatial attention pooling** for hazard regions  
-- **Cross-channel coherence scoring** (reduces false positives)  
-- **Noise-adaptive weighting** using quality assessment heuristics  
-
----
-
-## Installation
-
-```bash
-git clone https://github.com/yourusername/dr-multichannel-fusion.git
-cd dr-multichannel-fusion
-pip install -r requirements.txt
-```
-
-## Dataset Notes
-
-This project supports the dataset: APTOS 2019 (Kaggle DR Detection)
-
-Instructions for downloading are provided inside data/README.md.
-
-## Evaluation Metrics
-
-- Quadratic Weighted Kappa (QWK)
-- F1-score (macro)
-- AUROC (per class)
-- Calibration metrics (ECE/MCE)
-- Robustness to noise & device shift
-
-## Explainability
-
-The project supports multiple interpretability tools:
-- Grad-CAM++
-- Attention Rollout
-- Integrated Gradients
-- Channel importance heatmaps
+Download APTOS 2019 as described in [`data/README.md`](data/README.md), then
+run `notebooks/data_preprocessing.ipynb` before the training or evaluation
+notebooks.
